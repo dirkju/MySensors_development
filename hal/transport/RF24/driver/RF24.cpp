@@ -528,6 +528,21 @@ LOCAL void RF24_registerReceiveCallback(RF24_receiveCallbackType cb)
 		RF24_receiveCallback = cb;
 	}
 }
+
+#if defined(ARDUINO_ARCH_RP2040)
+LOCAL void RF24_handleMissedInterrupt(void)
+{
+	// The core's SPI endTransaction() discards an interrupt edge that arrived during the transfer. The radio then keeps
+	// its interrupt line low until the message is read, so no further edge follows and reception would stall
+	if (hwDigitalRead(MY_RF24_IRQ_PIN) == LOW) {
+		// Keep the interrupt from running the handler a second time. Do not switch all interrupts off instead: the core's
+		// delayMicroseconds(), used for every transfer, does not return then
+		detachInterrupt(digitalPinToInterrupt(MY_RF24_IRQ_PIN));
+		RF24_irqHandler();
+		attachInterrupt(digitalPinToInterrupt(MY_RF24_IRQ_PIN), RF24_irqHandler, FALLING);
+	}
+}
+#endif
 #endif
 
 LOCAL bool RF24_initialize(void)

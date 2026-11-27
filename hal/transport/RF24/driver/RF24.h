@@ -416,6 +416,14 @@ typedef void (*RF24_receiveCallbackType)(void);
 * @param cb
 */
 LOCAL void RF24_registerReceiveCallback(RF24_receiveCallbackType cb);
+#if defined(ARDUINO_ARCH_RP2040)
+/**
+* @brief RF24_handleMissedInterrupt
+* Run the interrupt handler if the nRF24 holds its interrupt line low. Needed on RP2040, where an interrupt that
+* arrives during an SPI transaction is lost. Call regularly, outside interrupt context and with interrupts enabled.
+*/
+LOCAL void RF24_handleMissedInterrupt(void);
+#endif
 #endif
 
 #endif // __RF24_H__

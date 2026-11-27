@@ -82,6 +82,9 @@ bool transportDataAvailable(void)
 {
 #if defined(MY_RX_MESSAGE_BUFFER_FEATURE)
 	(void)RF24_isDataAvailable;				// Prevent 'defined but not used' warning
+#if defined(ARDUINO_ARCH_RP2040)
+	RF24_handleMissedInterrupt();
+#endif
 	return !transportRxQueue.empty();
 #else
 	return RF24_isDataAvailable();
