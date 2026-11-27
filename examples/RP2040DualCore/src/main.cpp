@@ -20,7 +20,7 @@
 // Do not block boot if the radio/uplink is not ready (no module attached yet).
 #define MY_TRANSPORT_WAIT_READY_MS 5000
 
-// Radio on hardware SPI1 (default pins GP10 SCK / GP11 MOSI / GP12 MISO),
+// Radio on hardware SPI1, GP10 SCK / GP11 MOSI / GP12 MISO (set in preHwInit()),
 // clear of Trovis SPI (GP2-5), UART (GP0/1) and LED (GP16).
 #define MY_RP2040_SPI_DEVICE SPI1
 #define MY_RFM95_CS_PIN  13
@@ -32,6 +32,14 @@
 
 // Incremented only on Core 1 to prove the second core is alive.
 volatile uint32_t core1Ticks = 0;
+
+// The default SPI1 pins of a Pico (SCK GP14, MOSI GP15) are taken by IRQ and RST above, so move the bus
+void preHwInit()
+{
+	SPI1.setSCK(10);
+	SPI1.setTX(11);
+	SPI1.setRX(12);
+}
 
 void presentation()
 {

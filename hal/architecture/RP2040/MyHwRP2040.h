@@ -30,8 +30,11 @@
 #include <Arduino.h>
 #include <EEPROM.h>
 #include <hardware/watchdog.h>
-#include <hardware/regs/rosc.h>
+#include <hardware/sync.h>
+#include <hardware/gpio.h>
+#include <hardware/structs/padsbank0.h>
 #include <pico/unique_id.h>
+#include <pico/rand.h>
 #include <hardware/adc.h>
 #include <hardware/clocks.h>
 #include <pico/bootrom.h>
@@ -102,18 +105,25 @@ typedef uint8_t unique_id_t[16];
 
 /**
  * @brief Random number generation flag
- * RP2040 has hardware ROSC (Ring Oscillator) for true random numbers
+ * Random numbers come from the Pico SDK (pico_rand)
  */
 #define MY_HW_HAS_GETENTROPY
 
 /**
+ * @brief Helper function for MY_CRITICAL_SECTION
+ */
+static __inline__ void __rp2040RestoreInterrupts(const uint32_t *state)
+{
+	restore_interrupts(*state);
+}
+
+/**
  * @brief Critical section macro for atomic operations
- * Saves and restores interrupt state
+ * Saves the interrupt state and restores it however the block is left, including by return or break
  */
 #define MY_CRITICAL_SECTION \
-	for (uint32_t __irq_state = save_and_disable_interrupts(), __once = 1; \
-	     __once; \
-	     __once = 0, restore_interrupts(__irq_state))
+	for (uint32_t __irqState __attribute__((__cleanup__(__rp2040RestoreInterrupts))) = save_and_disable_interrupts(), \
+	     __once = 1; __once; __once = 0)
 
 /**
  * @brief Sleep wake codes (define if not already defined by MySensorsCore.h)
@@ -205,7 +215,11 @@ bool hwUniqueID(unique_id_t *uniqueID);
 
 /**
  * @brief Get system voltage (VSYS) in millivolts
- * @return Voltage in mV (0 if not supported)
+ *
+ * Reads the VSYS/3 divider of the Raspberry Pi Pico on GPIO29 and leaves the pin as it found it. Boards without that
+ * divider return a meaningless value. Do not call it while the other core is using the ADC.
+ *
+ * @return Voltage in mV (0 if not supported: boards with a wireless chip, which share GPIO29 with it, and RP2350B)
  */
 uint16_t hwCPUVoltage(void);
 
@@ -223,7 +237,7 @@ int8_t hwCPUTemperature(void);
 
 /**
  * @brief Get free RAM in bytes
- * @return Free memory in bytes
+ * @return Free heap in bytes, 65535 if there is more
  */
 uint16_t hwFreeMem(void);
 

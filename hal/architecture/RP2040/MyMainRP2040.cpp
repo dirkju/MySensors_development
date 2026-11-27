@@ -38,6 +38,10 @@
  * untouched, so arduino-pico's dual-core launch logic is fully preserved.
  */
 
+#if defined(__FREERTOS)
+#error MySensors does not run with FreeRTOS on RP2040 yet: the core would never call it. Build without FreeRTOS.
+#endif
+
 // Declare MySensors functions (defined in the MySensors library)
 extern void _begin(void);
 extern void _process(void);
@@ -48,8 +52,10 @@ inline void _my_sensors_loop(void)
 {
 	// Process incoming data / transport state machine
 	_process();
-	// Call of loop() in the Arduino sketch
-	loop();
+	// Call of loop() in the Arduino sketch, which is optional
+	if (loop) {
+		loop();
+	}
 }
 
 /*

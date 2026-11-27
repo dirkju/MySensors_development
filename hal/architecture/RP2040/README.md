@@ -103,13 +103,14 @@ lib_deps =
 - ✅ Free RAM calculation
 - ✅ Hardware watchdog support
 - ✅ System reboot function
-- ✅ Hardware random number generation (ROSC)
+- ✅ Random numbers from the Pico SDK
 - ✅ Critical sections (atomic operations)
 
 ### Not Implemented (Phase 1)
 
 - ❌ Sleep mode support (returns `MY_SLEEP_NOT_POSSIBLE`)
 - ❌ WiFi gateway (Pico W support planned for future)
+- ❌ FreeRTOS: the build stops with an error
 
 Sleep mode will be added in Phase 2 with <10µA target.
 
@@ -313,20 +314,22 @@ This provides adequate uniqueness for MySensors networks (one flash chip model t
 
 ### Random Number Generation
 
-Hardware entropy from:
-1. **ROSC (Ring Oscillator)**: `rosc_hw->randombit` provides true random bits
-2. **ADC noise**: Temperature sensor ADC adds additional entropy
+`hwGetentropy()` and the seed of `random()` come from the Pico SDK's `pico_rand`:
 
-Quality: Cryptographically random (suitable for security applications)
+- **RP2040**: a software generator that is continuously mixed with ring oscillator, timer and bus counter values
+- **RP2350**: additionally uses the hardware random number generator
+
+This is much better than raw ring oscillator bits, but the RP2040 has no certified true random number generator. Where
+signing has to resist a determined attacker, use an ATSHA204A.
 
 ### System Information Functions
 
 | Function | Source | Accuracy |
 |----------|--------|----------|
-| `hwCPUVoltage()` | ADC channel 3 (VSYS/3) | ±5% |
+| `hwCPUVoltage()` | ADC channel 3 (VSYS/3 divider of the Pico on GPIO29) | Not verified. Meaningless on boards without the divider; 0 on boards with a wireless chip and on the RP2350B |
 | `hwCPUFrequency()` | `clock_get_hz(clk_sys)` | Exact |
-| `hwCPUTemperature()` | ADC channel 4 (die temp) | ±5°C |
-| `hwFreeMem()` | `sbrk()` heap/stack calculation | Approximate |
+| `hwCPUTemperature()` | Core function `analogReadTemp()` (die temp) | ±5°C |
+| `hwFreeMem()` | `rp2040.getFreeHeap()` | Reports 65535 if more is free |
 
 ## Contributing
 

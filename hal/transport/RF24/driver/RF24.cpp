@@ -477,7 +477,8 @@ LOCAL bool RF24_getReceivedPowerDetector(void)
 LOCAL void IRQ_HANDLER_ATTR RF24_irqHandler(void)
 {
 	if (RF24_receiveCallback) {
-#if defined(MY_GATEWAY_SERIAL) && !defined(__linux__)
+// Not on RP2040: its USB serial needs no such help, and interrupts() cannot undo the noInterrupts() below
+#if defined(MY_GATEWAY_SERIAL) && !defined(__linux__) && !defined(ARDUINO_ARCH_RP2040)
 		// Will stay for a while (several 100us) in this interrupt handler. Any interrupts from serial
 		// rx coming in during our stay will not be handled and will cause characters to be lost.
 		// As a workaround we re-enable interrupts to allow nested processing of other interrupts.
@@ -510,7 +511,7 @@ LOCAL void IRQ_HANDLER_ATTR RF24_irqHandler(void)
 		}
 #endif
 
-#if defined(MY_GATEWAY_SERIAL) && !defined(__linux__)
+#if defined(MY_GATEWAY_SERIAL) && !defined(__linux__) && !defined(ARDUINO_ARCH_RP2040)
 		// Restore our interrupt handler.
 		noInterrupts();
 		attachInterrupt(digitalPinToInterrupt(MY_RF24_IRQ_PIN), RF24_irqHandler, FALLING);

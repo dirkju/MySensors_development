@@ -24,9 +24,6 @@
 
 #include "MyHwRP2040.h"
 
-// External C function for heap pointer
-extern "C" char *sbrk(int incr);
-
 /**
  * @brief Initialize hardware
  * @return true if initialization successful
@@ -130,25 +127,7 @@ void hwReboot(void)
 
 void hwRandomNumberInit(void)
 {
-	uint32_t seed = 0;
-
-	// Method 1: Use ROSC (Ring Oscillator) randombit for true randomness
-	// RP2040 has a hardware TRNG via the ring oscillator
-	for (int i = 0; i < 32; i++) {
-		const uint32_t random_bit = rosc_hw->randombit;
-		seed = (seed << 1) | random_bit;
-	}
-
-	// Method 2: Add ADC noise for additional entropy
-	adc_init();
-	adc_set_temp_sensor_enabled(true);
-	adc_select_input(4);  // Temperature sensor has noise
-	const uint16_t adc_noise = adc_read();
-	seed ^= adc_noise;
-	adc_set_temp_sensor_enabled(false);
-
-	// Seed Arduino random number generator
-	randomSeed(seed);
+	randomSeed(get_rand_32());
 }
 
 #ifdef MY_HW_HAS_GETENTROPY
@@ -160,14 +139,13 @@ ssize_t hwGetentropy(void *buffer, size_t length)
 
 	uint8_t *buf = static_cast<uint8_t *>(buffer);
 
-	// Generate random bytes using ROSC hardware TRNG
-	for (size_t i = 0; i < length; i++) {
-		uint8_t random_byte = 0;
-		// Generate 8 random bits
-		for (int bit = 0; bit < 8; bit++) {
-			random_byte = (random_byte << 1) | (rosc_hw->randombit & 1);
-		}
-		buf[i] = random_byte;
+	// The SDK's generator: continuously mixed with ring oscillator, timer and bus counter entropy (RP2350: hardware
+	// TRNG). Raw ring oscillator bits are biased and the datasheet does not consider them fit for security.
+	for (size_t done = 0; done < length;) {
+		const uint32_t word = get_rand_32();
+		const size_t count = (length - done) < sizeof(word) ? (length - done) : sizeof(word);
+		memcpy(buf + done, &word, count);
+		done += count;
 	}
 
 	return static_cast<ssize_t>(length);
@@ -200,12 +178,24 @@ bool hwUniqueID(unique_id_t *uniqueID)
 
 uint16_t hwCPUVoltage(void)
 {
-	// RP2040 has VSYS/3 divider on ADC channel 3
-	// VSYS is the main system voltage (USB 5V or VSYS pin)
+#if defined(PICO_CYW43_SUPPORTED) || (PICO_RP2350 && !PICO_RP2350A)
+	// GPIO29 also clocks the wireless chip on boards that have one, and is not an ADC input on the RP2350B
+	return 0;
+#else
+	// The Pico has a VSYS/3 divider on GPIO29 (ADC3)
+	const uint8_t pin = 29;
 
-	adc_init();
-	adc_set_temp_sensor_enabled(false);
-	adc_select_input(3);  // ADC3 = VSYS/3
+	// Leave the ADC and the pin as they were: analogRead() remembers which input it selected, and boards without the
+	// divider may use GPIO29 for something else
+	const auto function = gpio_get_function(pin);
+	const uint32_t pad = padsbank0_hw->io[pin];
+	if (!(adc_hw->cs & ADC_CS_EN_BITS)) {
+		adc_init();
+	}
+	const uint input = adc_get_selected_input();
+
+	adc_gpio_init(pin);	// analogue input, pulls off
+	adc_select_input(3);
 
 	// Take multiple readings for accuracy
 	uint32_t sum = 0;
@@ -215,6 +205,10 @@ uint16_t hwCPUVoltage(void)
 	}
 	const uint16_t raw = sum / 8;
 
+	adc_select_input(input);
+	gpio_set_function(pin, function);
+	padsbank0_hw->io[pin] = pad;
+
 	// Convert to voltage:
 	// ADC is 12-bit (0-4095)
 	// Reference voltage is 3.3V
@@ -223,6 +217,7 @@ uint16_t hwCPUVoltage(void)
 	const uint32_t voltage_mv = (raw * 9900UL) / 4096;
 
 	return static_cast<uint16_t>(voltage_mv);
+#endif
 }
 
 uint16_t hwCPUFrequency(void)
@@ -237,41 +232,20 @@ uint16_t hwCPUFrequency(void)
 
 int8_t hwCPUTemperature(void)
 {
-	// Enable temperature sensor
-	adc_init();
-	adc_set_temp_sensor_enabled(true);
-	adc_select_input(4);  // ADC4 = temperature sensor
-
-	// CRITICAL: Allow sensor to settle (arduino-pico uses 1ms)
-	// Without this delay, readings can be very inaccurate (off by 20-30°C)
-	delay(1);
-
-	// Take multiple readings for accuracy
-	uint32_t sum = 0;
-	for (int i = 0; i < 8; i++) {
-		sum += adc_read();
-		delayMicroseconds(100);
+	// The core's function shares the ADC correctly with analogRead() and waits for the sensor to settle
+	float sum = 0.0f;
+	for (int i = 0; i < 4; i++) {
+		sum += analogReadTemp();
 	}
-	const uint16_t raw = sum / 8;
 
-	adc_set_temp_sensor_enabled(false);
-
-	// Convert to temperature using RP2040 datasheet formula
-	// T = 27 - (ADC_voltage - 0.706) / 0.001721
-	// ADC_voltage = (raw * 3.3) / 4096
-	const float voltage = (raw * 3.3f) / 4096.0f;
-	const float temp_c = 27.0f - ((voltage - 0.706f) / 0.001721f);
-
-	return static_cast<int8_t>(temp_c);
+	return static_cast<int8_t>(sum / 4.0f);
 }
 
 uint16_t hwFreeMem(void)
 {
-	char top;
-	// sbrk(0) returns current heap end
-	// &top is approximate stack pointer
-	// Free memory is between heap and stack
-	return &top - reinterpret_cast<char *>(sbrk(0));
+	// There is usually far more free RAM than the return type holds: report the largest value then
+	const int freeBytes = rp2040.getFreeHeap();
+	return static_cast<uint16_t>(freeBytes > 0xFFFF ? 0xFFFF : freeBytes);
 }
 
 // ================================

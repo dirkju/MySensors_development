@@ -22,6 +22,14 @@
 
 volatile uint32_t core1Ticks = 0;
 
+// The default SPI1 pins of a Pico (SCK GP14, MOSI GP15) are taken by IRQ and RST above, so move the bus
+void preHwInit()
+{
+	SPI1.setSCK(10);
+	SPI1.setTX(11);
+	SPI1.setRX(12);
+}
+
 void presentation()
 {
 	sendSketchInfo("RP2040 DualCore Test", "1.0");
