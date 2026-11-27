@@ -252,7 +252,7 @@ bool hwInit(void)
 **Key considerations:**
 - USB CDC may not be available immediately (wait with timeout)
 - EEPROM.begin() must be called before any EEPROM operations
-- Watchdog is optional (user can enable via `MY_HW_WATCHDOG`)
+- Watchdog is optional (the sketch enables it with `watchdog_enable()`; the library feeds it)
 
 **Test:** Sketch compiles and serial output appears in terminal.
 
@@ -601,9 +601,8 @@ uint16_t hwFreeMem(void)
 ```cpp
 void hwWatchdogReset(void)
 {
-#if defined(MY_HW_WATCHDOG)
+    // No effect while the sketch has not enabled the watchdog
     watchdog_update();
-#endif
 }
 ```
 
@@ -613,7 +612,9 @@ void hwWatchdogReset(void)
 watchdog_enable(8300, true);  // 8.3 second timeout, reset on timeout
 ```
 
-**MySensors integration:** Called periodically by transport layer.
+**MySensors integration:** Called by the library at start-up and from `doYield()` (`wait()`, the transport state
+machine, radio send and receive loops), as on AVR, ESP8266, nRF5 and STM32. A loop inside the library that calls
+`doYield()` and never ends is therefore not interrupted by the watchdog.
 
 **Test:** Enable watchdog, verify system doesn't reset during normal operation.
 

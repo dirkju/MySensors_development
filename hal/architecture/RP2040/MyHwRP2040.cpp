@@ -114,9 +114,9 @@ void hwWriteConfigBlock(void *buf, void *addr, size_t length)
 
 void hwWatchdogReset(void)
 {
-#if defined(MY_HW_WATCHDOG)
+	// As on AVR, ESP8266, nRF5 and STM32: feed the watchdog from every place where the library waits. This has no
+	// effect while the sketch has not enabled the watchdog.
 	watchdog_update();
-#endif
 }
 
 void hwReboot(void)

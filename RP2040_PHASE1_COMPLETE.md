@@ -78,7 +78,7 @@ Phase 1 of the RP2040 HAL for MySensors has been successfully implemented. All c
 
 - **`hwWatchdogReset()`**
   - Resets watchdog timer (if enabled by user)
-  - Conditional compilation via `MY_HW_WATCHDOG`
+  - Called by the library at start-up and while it waits, as on AVR; no build option needed
 
 - **`hwReboot()`**
   - Clean system reboot via watchdog

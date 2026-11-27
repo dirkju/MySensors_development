@@ -179,6 +179,9 @@ void hwWriteConfigBlock(void *buf, void *addr, size_t length);
 // System control
 /**
  * @brief Reset watchdog timer
+ *
+ * Called by the library at start-up and while it waits (see doYield()). A sketch enables the watchdog itself, for
+ * example with watchdog_enable(8000, true).
  */
 void hwWatchdogReset(void);
 
