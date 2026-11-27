@@ -189,23 +189,36 @@ uint16_t hwCPUVoltage(void)
 	// divider may use GPIO29 for something else
 	const auto function = gpio_get_function(pin);
 	const uint32_t pad = padsbank0_hw->io[pin];
+
+	adc_gpio_init(pin);	// analogue input, pulls off
+	delayMicroseconds(100);	// let the pin settle
+
+	// The other core may be using the ADC as well. Hold it for the conversions (about 25 us); this does nothing if the
+	// sketch has no setup1() or loop1()
+	rp2040.idleOtherCore();
+	noInterrupts();
 	if (!(adc_hw->cs & ADC_CS_EN_BITS)) {
 		adc_init();
 	}
+	while (!(adc_hw->cs & ADC_CS_READY_BITS)) {
+		tight_loop_contents();	// a conversion of the other core
+	}
 	const uint input = adc_get_selected_input();
-
-	adc_gpio_init(pin);	// analogue input, pulls off
 	adc_select_input(3);
-
-	// Take multiple readings for accuracy
+	for (int i = 0; i < 3; i++) {
+		(void)adc_read();	// the first conversions after switching inputs are not settled
+	}
 	uint32_t sum = 0;
 	for (int i = 0; i < 8; i++) {
 		sum += adc_read();
-		delayMicroseconds(100);
 	}
 	const uint16_t raw = sum / 8;
-
 	adc_select_input(input);
+	// The other core may be about to fetch the result of its conversion: leave one of its own input
+	(void)adc_read();
+	rp2040.resumeOtherCore();
+	interrupts();
+
 	gpio_set_function(pin, function);
 	padsbank0_hw->io[pin] = pad;
 

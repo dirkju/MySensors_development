@@ -36,7 +36,8 @@ static void check(const bool ok, const char *name, const char *format = "", ...)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Core 1: drives a wake-up pin after a delay, and watches the pad of GP29. It never signals an event to Core 0.
+// Core 1: drives a wake-up pin after a delay, watches the pad of GP29, and uses the ADC when asked. It never signals an
+// event to Core 0.
 // ---------------------------------------------------------------------------------------------------------------------
 
 static volatile int triggerPin = -1;
@@ -45,12 +46,34 @@ static volatile uint32_t triggerDelayMs = 0;
 static volatile bool watchVsysPad = false;
 static volatile bool vsysPadWasAnalog = false;
 
+static volatile bool useAdc = false;
+static volatile bool adcInUse = false;
+static volatile uint32_t adcReads = 0;
+static volatile uint32_t adcWrongPin = 0;
+static volatile uint32_t adcWrongTemperature = 0;
+
 void setup1()
 {
 }
 
 void loop1()
 {
+	if (useAdc) {
+		adcInUse = true;
+		// GP26 is pulled up: every reading must be near full scale (10 bits)
+		for (int i = 0; i < 50; i++) {
+			if (analogRead(26) < 900) {
+				adcWrongPin++;
+			}
+			adcReads++;
+		}
+		const float temperature = analogReadTemp();
+		if (temperature < 5.0f || temperature > 70.0f) {
+			adcWrongTemperature++;
+		}
+	} else {
+		adcInUse = false;
+	}
 	if (watchVsysPad) {
 		const uint32_t pad = padsbank0_hw->io[29];
 		if (!(pad & (PADS_BANK0_GPIO0_PDE_BITS | PADS_BANK0_GPIO0_PUE_BITS | PADS_BANK0_GPIO0_IE_BITS))) {
@@ -182,6 +205,38 @@ static void testAdc(void)
 	check(vsysPadWasAnalog, "voltage_pin_is_analog_while_reading", "reading %u mV (needs the VSYS divider)", millivolt);
 	check(padsbank0_hw->io[29] == padBefore && gpio_get_function(29) == functionBefore, "voltage_pin_restored",
 	      "pad 0x%lx -> 0x%lx", padBefore, (uint32_t)padsbank0_hw->io[29]);
+}
+
+// A sketch may use the ADC on Core 1 while Core 0 reads the voltage (the library does so on request of the controller)
+static void testAdcSharedBetweenCores(void)
+{
+	(void)analogRead(26);
+	gpio_pull_up(26); // after the first analogRead(), which switches the pulls off
+	adcReads = 0;
+	adcWrongPin = 0;
+	adcWrongTemperature = 0;
+	useAdc = true;
+	while (!adcInUse) {
+	}
+	uint16_t lowest = 0xFFFF;
+	uint16_t highest = 0;
+	const uint32_t start = millis();
+	for (int i = 0; i < 500; i++) {
+		const uint16_t millivolt = hwCPUVoltage();
+		lowest = millivolt < lowest ? millivolt : lowest;
+		highest = millivolt > highest ? millivolt : highest;
+		delayMicroseconds(137);
+	}
+	const uint32_t elapsed = millis() - start;
+	useAdc = false;
+	while (adcInUse) {
+	}
+	gpio_disable_pulls(26);
+	check(adcReads > 1000 && adcWrongPin == 0, "adc_on_core1_reads_its_own_pin", "%lu of %lu readings wrong", adcWrongPin,
+	      adcReads);
+	check(adcWrongTemperature == 0, "adc_on_core1_temperature_stays_right", "%lu wrong", adcWrongTemperature);
+	// GP29 holds a steady level: a reading taken from another input (GP26 is at full scale) shows up as a jump
+	check(highest - lowest < 1000, "voltage_not_disturbed_by_core1", "%u to %u mV in %lu ms", lowest, highest, elapsed);
 }
 
 static void testEntropy(void)
@@ -395,6 +450,7 @@ static const Test tests[] = {
 	{ "ring_buffer", testRingBuffer },
 	{ "critical_nesting", testCriticalNesting },
 	{ "adc", testAdc },
+	{ "adc_shared_between_cores", testAdcSharedBetweenCores },
 	{ "entropy", testEntropy },
 	{ "free_mem", testFreeMem },
 	{ "sleep_waits", testSleepWaits },
