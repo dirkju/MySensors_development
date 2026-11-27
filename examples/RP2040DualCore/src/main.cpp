@@ -15,7 +15,8 @@
 // ---- MySensors configuration ----
 #define MY_DEBUG
 #define MY_RADIO_RFM95
-#define MY_NODE_ID 116
+// The controller assigns the node ID. To fix one instead, define MY_NODE_ID (1 to 254, unique in your network).
+//#define MY_NODE_ID 1
 
 // Do not block boot if the radio/uplink is not ready (no module attached yet).
 #define MY_TRANSPORT_WAIT_READY_MS 5000
