@@ -358,6 +358,10 @@ LOCAL bool RF24_sendMessage(const uint8_t recipient, const void *buf, const uint
 		RF24_setRetries(RF24_SET_ARD, RF24_SET_ARC);
 	}
 	RF24_startListening();
+#if defined(ARDUINO_ARCH_RP2040) && defined(MY_RX_MESSAGE_BUFFER_FEATURE)
+	// With RX_DR left set no further edge comes, and the sketch may not call into the library for a while
+	RF24_handleMissedInterrupt();
+#endif
 	// true if message sent
 	return (RF24_status & _BV(RF24_TX_DS) || noACK);
 }

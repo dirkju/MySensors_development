@@ -190,8 +190,8 @@ uint16_t hwCPUVoltage(void)
 	// interrupts are off
 	rp2040.idleOtherCore();
 	noInterrupts();
-	if (adc_hw->cs & ADC_CS_START_MANY_BITS) {
-		// The sketch samples continuously (adc_run()): leave the ADC alone
+	if ((adc_hw->cs & (ADC_CS_START_MANY_BITS | ADC_CS_RROBIN_BITS)) || (adc_hw->fcs & ADC_FCS_EN_BITS)) {
+		// The sketch samples continuously, from several inputs in turn or into the FIFO: leave the ADC alone
 		rp2040.resumeOtherCore();
 		interrupts();
 		return 0;

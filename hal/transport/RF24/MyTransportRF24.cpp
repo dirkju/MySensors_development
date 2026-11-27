@@ -42,7 +42,9 @@ static void transportRxCallback(void)
 	if (!transportRxQueue.full()) {
 		transportQueuedMessage* msg = transportRxQueue.getFront();
 		msg->m_len = RF24_readMessage(msg->m_data);		// Read payload & clear RX_DR
-		(void)transportRxQueue.pushFront(msg);
+		if (msg->m_len) {	// a dead radio reads as empty messages
+			(void)transportRxQueue.pushFront(msg);
+		}
 	} else {
 		// Queue is full. Discard message.
 		(void)RF24_readMessage(NULL);		// Read payload & clear RX_DR

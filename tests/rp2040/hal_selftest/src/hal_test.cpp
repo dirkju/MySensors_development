@@ -288,6 +288,23 @@ static void testVoltageWithFreeRunningAdc(void)
 	adc_run(false);
 	check(millivolt == 0 && running && input == 0, "voltage_leaves_a_free_running_adc_alone",
 	      "%u mV, running=%d, input %lu", millivolt, running, input);
+
+	(void)analogRead(26);
+	adc_set_round_robin(0x3);
+	const uint16_t whileRoundRobin = hwCPUVoltage();
+	const uint32_t afterRoundRobin = adc_get_selected_input();
+	adc_set_round_robin(0);
+	adc_select_input(0); // the input of analogRead(26), which the core believes to be selected
+	check(whileRoundRobin == 0 && afterRoundRobin == 0, "voltage_leaves_round_robin_alone", "%u mV, input %lu",
+	      whileRoundRobin, afterRoundRobin);
+
+	adc_fifo_setup(true, false, 1, false, false);
+	const uint16_t whileFifo = hwCPUVoltage();
+	const uint32_t level = adc_fifo_get_level();
+	adc_fifo_drain();
+	adc_fifo_setup(false, false, 0, false, false);
+	check(whileFifo == 0 && level == 0, "voltage_leaves_the_adc_fifo_alone", "%u mV, %lu samples in the FIFO", whileFifo,
+	      level);
 }
 
 static void testEntropy(void)

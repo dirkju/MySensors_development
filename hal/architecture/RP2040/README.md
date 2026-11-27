@@ -331,7 +331,7 @@ signing has to resist a determined attacker, use an ATSHA204A.
 
 | Function | Source | Accuracy |
 |----------|--------|----------|
-| `hwCPUVoltage()` | ADC channel 3 (VSYS/3 divider of the Pico on GPIO29) | Not verified. Meaningless on boards without the divider; 0 on boards with a wireless chip and on the RP2350B. Pauses the other core for about 0.13 ms, so that it can use `analogRead()` meanwhile; 0 while the ADC samples continuously (`adc_run()`) |
+| `hwCPUVoltage()` | ADC channel 3 (VSYS/3 divider of the Pico on GPIO29) | Not verified. Meaningless on boards without the divider; 0 on boards with a wireless chip and on the RP2350B. Safe while the other core uses `analogRead()`: that core is held, and interrupts are off, for about 0.13 ms. 0 while the sketch uses continuous sampling (`adc_run()`), round robin or the ADC FIFO |
 | `hwCPUFrequency()` | `clock_get_hz(clk_sys)` | Exact |
 | `hwCPUTemperature()` | Core function `analogReadTemp()` (die temp) | ±5°C |
 | `hwFreeMem()` | `rp2040.getFreeHeap()` | Reports 65535 if more is free |
