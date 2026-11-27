@@ -11,6 +11,7 @@
 #include <MySensors.h>
 #include "drivers/CircularBuffer/CircularBuffer.h"
 
+#include <hardware/dma.h>
 #include <hardware/structs/padsbank0.h>
 #include <hardware/structs/systick.h>
 
@@ -36,21 +37,18 @@ static void check(const bool ok, const char *name, const char *format = "", ...)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Core 1: drives a wake-up pin after a delay, watches the pad of GP29, and uses the ADC when asked. It never signals an
-// event to Core 0.
+// Core 1: drives a wake-up pin after a delay, and uses the ADC when asked. It never signals an event to Core 0.
 // ---------------------------------------------------------------------------------------------------------------------
 
 static volatile int triggerPin = -1;
 static volatile bool triggerLevel = false;
 static volatile uint32_t triggerDelayMs = 0;
-static volatile bool watchVsysPad = false;
-static volatile bool vsysPadWasAnalog = false;
-
 static volatile bool useAdc = false;
 static volatile bool adcInUse = false;
 static volatile uint32_t adcReads = 0;
 static volatile uint32_t adcWrongPin = 0;
 static volatile uint32_t adcWrongTemperature = 0;
+static volatile int readVsysAfterUs = -1;
 
 void setup1()
 {
@@ -58,6 +56,14 @@ void setup1()
 
 void loop1()
 {
+	const int afterUs = readVsysAfterUs;
+	if (afterUs >= 0) {
+		const uint32_t start = time_us_32();
+		while (time_us_32() - start < (uint32_t)afterUs) {
+		}
+		(void)analogRead(29);
+		readVsysAfterUs = -1;
+	}
 	if (useAdc) {
 		adcInUse = true;
 		// GP26 is pulled up: every reading must be near full scale (10 bits)
@@ -73,12 +79,6 @@ void loop1()
 		}
 	} else {
 		adcInUse = false;
-	}
-	if (watchVsysPad) {
-		const uint32_t pad = padsbank0_hw->io[29];
-		if (!(pad & (PADS_BANK0_GPIO0_PDE_BITS | PADS_BANK0_GPIO0_PUE_BITS | PADS_BANK0_GPIO0_IE_BITS))) {
-			vsysPadWasAnalog = true;
-		}
 	}
 	const int pin = triggerPin;
 	if (pin >= 0) {
@@ -173,6 +173,32 @@ static void testCriticalNesting(void)
 // ADC, random numbers, memory
 // ---------------------------------------------------------------------------------------------------------------------
 
+// Whether GP29 was an analogue input at some time during a voltage reading. A DMA channel copies the pad setting once a
+// microsecond, because Core 1 is held while the voltage is read
+static bool vsysPadAnalogWhileReading(uint16_t *millivolt)
+{
+	static uint32_t samples[1000];
+	const int channel = dma_claim_unused_channel(true);
+	const int timer = dma_claim_unused_timer(true);
+	dma_timer_set_fraction(timer, 1, clock_get_hz(clk_sys) / 1000000u);
+	dma_channel_config config = dma_channel_get_default_config(channel);
+	channel_config_set_transfer_data_size(&config, DMA_SIZE_32);
+	channel_config_set_read_increment(&config, false);
+	channel_config_set_write_increment(&config, true);
+	channel_config_set_dreq(&config, dma_get_timer_dreq(timer));
+	dma_channel_configure(channel, &config, samples, &padsbank0_hw->io[29], 1000, true);
+	*millivolt = hwCPUVoltage();
+	dma_channel_wait_for_finish_blocking(channel);
+	dma_channel_unclaim(channel);
+	dma_timer_unclaim(timer);
+	for (const uint32_t pad : samples) {
+		if (!(pad & (PADS_BANK0_GPIO0_PDE_BITS | PADS_BANK0_GPIO0_PUE_BITS | PADS_BANK0_GPIO0_IE_BITS))) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void testAdc(void)
 {
 	(void)analogRead(26);
@@ -197,12 +223,9 @@ static void testAdc(void)
 	pinMode(29, INPUT_PULLDOWN);
 	const uint32_t padBefore = padsbank0_hw->io[29];
 	const uint32_t functionBefore = gpio_get_function(29);
-	vsysPadWasAnalog = false;
-	watchVsysPad = true;
-	delay(2);
-	const uint16_t millivolt = hwCPUVoltage();
-	watchVsysPad = false;
-	check(vsysPadWasAnalog, "voltage_pin_is_analog_while_reading", "reading %u mV (needs the VSYS divider)", millivolt);
+	uint16_t millivolt = 0;
+	const bool analog = vsysPadAnalogWhileReading(&millivolt);
+	check(analog, "voltage_pin_is_analog_while_reading", "reading %u mV (needs the VSYS divider)", millivolt);
 	check(padsbank0_hw->io[29] == padBefore && gpio_get_function(29) == functionBefore, "voltage_pin_restored",
 	      "pad 0x%lx -> 0x%lx", padBefore, (uint32_t)padsbank0_hw->io[29]);
 }
@@ -237,6 +260,34 @@ static void testAdcSharedBetweenCores(void)
 	check(adcWrongTemperature == 0, "adc_on_core1_temperature_stays_right", "%lu wrong", adcWrongTemperature);
 	// GP29 holds a steady level: a reading taken from another input (GP26 is at full scale) shows up as a jump
 	check(highest - lowest < 1000, "voltage_not_disturbed_by_core1", "%u to %u mV in %lu ms", lowest, highest, elapsed);
+}
+
+// Core 1 reads GP29 for the first time while Core 0 is busy reading the voltage. The core sets a pin up only on the first
+// analogRead(), so the pin must stay analogue afterwards
+static void testFirstAnalogReadDuringVoltage(void)
+{
+	pinMode(29, INPUT_PULLDOWN); // also makes the next analogRead(29) set the pin up again
+	delay(2);
+	readVsysAfterUs = 30;
+	(void)hwCPUVoltage();
+	while (readVsysAfterUs >= 0) {
+	}
+	const uint32_t pad = padsbank0_hw->io[29];
+	check(!(pad & (PADS_BANK0_GPIO0_PDE_BITS | PADS_BANK0_GPIO0_PUE_BITS | PADS_BANK0_GPIO0_IE_BITS)),
+	      "analog_read_during_voltage_keeps_pin_analog", "pad 0x%lx", pad);
+}
+
+// A sketch that samples with adc_run() and DMA must not get foreign samples; there is no voltage then
+static void testVoltageWithFreeRunningAdc(void)
+{
+	(void)analogRead(26);
+	adc_run(true);
+	const uint16_t millivolt = hwCPUVoltage();
+	const bool running = adc_hw->cs & ADC_CS_START_MANY_BITS;
+	const uint32_t input = adc_get_selected_input();
+	adc_run(false);
+	check(millivolt == 0 && running && input == 0, "voltage_leaves_a_free_running_adc_alone",
+	      "%u mV, running=%d, input %lu", millivolt, running, input);
 }
 
 static void testEntropy(void)
@@ -451,6 +502,8 @@ static const Test tests[] = {
 	{ "critical_nesting", testCriticalNesting },
 	{ "adc", testAdc },
 	{ "adc_shared_between_cores", testAdcSharedBetweenCores },
+	{ "adc_first_read_during_voltage", testFirstAnalogReadDuringVoltage },
+	{ "voltage_with_free_running_adc", testVoltageWithFreeRunningAdc },
 	{ "entropy", testEntropy },
 	{ "free_mem", testFreeMem },
 	{ "sleep_waits", testSleepWaits },

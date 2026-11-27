@@ -1,7 +1,9 @@
 /*
- * RF24 serial gateway with receive buffer, two checks:
+ * RF24 serial gateway with receive buffer, four checks:
  * - interrupts must still be on after the radio's interrupt handler ran;
- * - a message that arrives while the driver is talking to the radio must still be fetched.
+ * - a message that arrives while the driver is talking to the radio must still be fetched;
+ * - looking for such a message must end even with a dead radio;
+ * - sending must not release the interrupt line of a message that still waits (Core 1 follows the SPI bus).
  *
  * No radio is needed. Core 1 drives the (unconnected) interrupt pin; the SPI input is pulled low for that moment, so
  * the handler sees data waiting and calls the receive callback, which pulls it high again ("FIFO empty").
@@ -17,8 +19,15 @@
 
 #include <MySensors.h>
 
+#define PIN_RADIO_SCK  (18)
+#define PIN_RADIO_MOSI (19)
 #define PIN_RADIO_MISO (20)
 
+static volatile bool rescueArmed = false;
+static volatile bool rescued = false;
+static volatile bool captureArmed = false;
+static volatile bool capturing = false;
+static volatile int statusWritten = -1;
 static volatile uint32_t callbacks = 0;
 static volatile bool pulse = false;
 static volatile bool dropDuringTransfer = false;
@@ -74,11 +83,88 @@ static void testArrivalDuringTransfer(void)
 	               (callbacks > 0 && droppedDuringTransfer && !off) ? "PASS" : "FAIL", callbacks, droppedDuringTransfer, off);
 }
 
+static void onReceiveFromDeadRadio(void)
+{
+	callbacks++;
+	(void)RF24_readMessage(NULL);
+}
+
+// A dead or unpowered radio can hold the interrupt line low and read as "message waiting" for ever
+static void testDeadRadio(void)
+{
+	RF24_registerReceiveCallback(onReceiveFromDeadRadio);
+	gpio_pull_up(MY_RF24_IRQ_PIN);
+	gpio_pull_down(PIN_RADIO_MISO);
+	callbacks = 0;
+	rescued = false;
+	// Pull the line low during a transfer, so that only the check in the loop can see it
+	RF24_SPI.beginTransaction(SPISettings(MY_RF24_SPI_SPEED, RF24_SPI_DATA_ORDER, RF24_SPI_DATA_MODE));
+	gpio_put(MY_RF24_IRQ_PIN, false);
+	gpio_set_dir(MY_RF24_IRQ_PIN, true);
+	RF24_SPI.endTransaction();
+	rescueArmed = true; // Core 1 ends the game after 500 ms
+	(void)transportDataAvailable();
+	rescueArmed = false;
+	const uint32_t reads = callbacks;
+	const bool stuck = rescued;
+	gpio_set_dir(MY_RF24_IRQ_PIN, false);
+	gpio_pull_up(PIN_RADIO_MISO);
+	Serial1.printf("%s rf24_check_returns_with_a_dead_radio reads=%lu stuck=%d\r\n",
+	               (!stuck && reads > 0) ? "PASS" : "FAIL", reads, stuck);
+}
+
+// Notes the last value written to the radio's status register
+static void __not_in_flash_func(followStatusWrites)(void)
+{
+	while (captureArmed) {
+		while (gpio_get(MY_RF24_CS_PIN) && captureArmed) {
+		}
+		uint32_t bytes = 0;
+		uint32_t bits = 0;
+		uint32_t command = 0;
+		uint32_t value = 0;
+		bool clock = false;
+		while (!gpio_get(MY_RF24_CS_PIN)) {
+			const bool now = gpio_get(PIN_RADIO_SCK);
+			if (now && !clock) {
+				value = (value << 1) | gpio_get(PIN_RADIO_MOSI);
+				if (++bits == 8) {
+					if (bytes == 0) {
+						command = value;
+					} else if (bytes == 1 && command == (RF24_CMD_WRITE_REGISTER | RF24_REG_STATUS)) {
+						statusWritten = value;
+					}
+					bytes++;
+					bits = 0;
+					value = 0;
+				}
+			}
+			clock = now;
+		}
+	}
+}
+
+// The interrupt line stays low while the radio's "data received" flag is set. Only reading a message may clear it
+static void testSendKeepsReceiveInterrupt(void)
+{
+	gpio_pull_up(PIN_RADIO_MISO); // the status reads 0xFF, so the send ends at once
+	statusWritten = -1;
+	capturing = false;
+	captureArmed = true;
+	while (!capturing) {
+	}
+	const uint8_t data[4] = { 0 };
+	(void)RF24_sendMessage(1, data, sizeof(data), false);
+	captureArmed = false;
+	Serial1.printf("%s rf24_send_keeps_the_receive_interrupt status_written=0x%02X\r\n",
+	               (statusWritten >= 0 && !(statusWritten & _BV(RF24_RX_DR))) ? "PASS" : "FAIL", statusWritten & 0xFF);
+}
+
 void preHwInit()
 {
 	SPI.setRX(PIN_RADIO_MISO);
-	SPI.setTX(19);
-	SPI.setSCK(18);
+	SPI.setTX(PIN_RADIO_MOSI);
+	SPI.setSCK(PIN_RADIO_SCK);
 	gpio_pull_up(PIN_RADIO_MISO);
 }
 
@@ -109,6 +195,8 @@ void loop()
 	               (callbacks > 0 && !(primask & 1u)) ? "PASS" : "FAIL", callbacks, primask & 1u);
 
 	testArrivalDuringTransfer();
+	testSendKeepsReceiveInterrupt();
+	testDeadRadio();
 }
 
 void setup1()
@@ -132,5 +220,19 @@ void loop1()
 		gpio_set_dir(MY_RF24_IRQ_PIN, true); // stays low until the message is read
 		droppedDuringTransfer = !gpio_get(MY_RF24_CS_PIN);
 		dropDuringTransfer = false;
+	}
+	if (captureArmed) {
+		capturing = true;
+		followStatusWrites();
+	}
+	if (rescueArmed) {
+		const uint32_t start = time_us_32();
+		while (rescueArmed && time_us_32() - start < 500000u) {
+		}
+		if (rescueArmed) {
+			rescued = true;
+			gpio_pull_up(PIN_RADIO_MISO); // "nothing waiting": a loop on the radio's answer ends
+			rescueArmed = false;
+		}
 	}
 }

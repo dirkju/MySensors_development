@@ -185,25 +185,32 @@ uint16_t hwCPUVoltage(void)
 	// The Pico has a VSYS/3 divider on GPIO29 (ADC3)
 	const uint8_t pin = 29;
 
-	// Leave the ADC and the pin as they were: analogRead() remembers which input it selected, and boards without the
-	// divider may use GPIO29 for something else
-	const auto function = gpio_get_function(pin);
-	const uint32_t pad = padsbank0_hw->io[pin];
-
-	adc_gpio_init(pin);	// analogue input, pulls off
-	delayMicroseconds(100);	// let the pin settle
-
-	// The other core may be using the ADC as well. Hold it for the conversions (about 25 us); this does nothing if the
-	// sketch has no setup1() or loop1()
+	// The other core may be using the ADC or this pin as well, so hold it while they are changed (about 0.13 ms); this
+	// does nothing if the sketch has no setup1() or loop1(). No delayMicroseconds() in here: it does not return while
+	// interrupts are off
 	rp2040.idleOtherCore();
 	noInterrupts();
+	if (adc_hw->cs & ADC_CS_START_MANY_BITS) {
+		// The sketch samples continuously (adc_run()): leave the ADC alone
+		rp2040.resumeOtherCore();
+		interrupts();
+		return 0;
+	}
 	if (!(adc_hw->cs & ADC_CS_EN_BITS)) {
 		adc_init();
 	}
 	while (!(adc_hw->cs & ADC_CS_READY_BITS)) {
 		tight_loop_contents();	// a conversion of the other core
 	}
+
+	// Leave the ADC and the pin as they were: analogRead() remembers which input it selected and which pins it has set
+	// up, and boards without the divider may use GPIO29 for something else
 	const uint input = adc_get_selected_input();
+	const auto function = gpio_get_function(pin);
+	const uint32_t pad = padsbank0_hw->io[pin];
+
+	adc_gpio_init(pin);	// analogue input, pulls off
+	busy_wait_us_32(100);	// let the pin settle
 	adc_select_input(3);
 	for (int i = 0; i < 3; i++) {
 		(void)adc_read();	// the first conversions after switching inputs are not settled
@@ -213,14 +220,16 @@ uint16_t hwCPUVoltage(void)
 		sum += adc_read();
 	}
 	const uint16_t raw = sum / 8;
-	adc_select_input(input);
-	// The other core may be about to fetch the result of its conversion: leave one of its own input
-	(void)adc_read();
-	rp2040.resumeOtherCore();
-	interrupts();
 
 	gpio_set_function(pin, function);
 	padsbank0_hw->io[pin] = pad;
+	adc_select_input(input);
+	// The other core may be about to fetch the result of its conversion: leave a settled one of its own input
+	for (int i = 0; i < 4; i++) {
+		(void)adc_read();
+	}
+	rp2040.resumeOtherCore();
+	interrupts();
 
 	// Convert to voltage:
 	// ADC is 12-bit (0-4095)

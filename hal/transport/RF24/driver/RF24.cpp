@@ -341,7 +341,13 @@ LOCAL bool RF24_sendMessage(const uint8_t recipient, const void *buf, const uint
 	// timeout value after successful TX on 16Mhz AVR ~ 65500, i.e. msg is transmitted after ~36 loop cycles
 	RF24_ce(LOW);
 	// reset interrupts
+#if defined(ARDUINO_ARCH_RP2040) && defined(MY_RX_MESSAGE_BUFFER_FEATURE)
+	// Not RX_DR: a message whose interrupt was lost may still wait, and the low interrupt line is how it is found
+	// (RF24_handleMissedInterrupt). RF24_readMessage() clears it
+	const uint8_t RF24_status = RF24_setStatus(_BV(RF24_TX_DS) | _BV(RF24_MAX_RT));
+#else
 	const uint8_t RF24_status = RF24_setStatus(_BV(RF24_RX_DR) | _BV(RF24_TX_DS) | _BV(RF24_MAX_RT));
+#endif
 	// Max retries exceeded
 	if (RF24_status & _BV(RF24_MAX_RT)) {
 		// flush packet
@@ -534,11 +540,15 @@ LOCAL void RF24_handleMissedInterrupt(void)
 {
 	// The core's SPI endTransaction() discards an interrupt edge that arrived during the transfer. The radio then keeps
 	// its interrupt line low until the message is read, so no further edge follows and reception would stall
-	if (hwDigitalRead(MY_RF24_IRQ_PIN) == LOW) {
-		// Keep the interrupt from running the handler a second time. Do not switch all interrupts off instead: the core's
+	if (RF24_receiveCallback && hwDigitalRead(MY_RF24_IRQ_PIN) == LOW) {
+		// Keep the interrupt from reading at the same time. Do not switch all interrupts off instead: the core's
 		// delayMicroseconds(), used for every transfer, does not return then
 		detachInterrupt(digitalPinToInterrupt(MY_RF24_IRQ_PIN));
-		RF24_irqHandler();
+		// Not "while data is available" as in the handler: a dead radio can hold the line low and read as full for ever.
+		// The radio buffers three messages, the limit leaves room for those that arrive meanwhile
+		for (uint8_t reads = 0; reads < 10 && RF24_isDataAvailable(); reads++) {
+			RF24_receiveCallback();		// Must call RF24_readMessage(), which will clear RX_DR IRQ !
+		}
 		attachInterrupt(digitalPinToInterrupt(MY_RF24_IRQ_PIN), RF24_irqHandler, FALLING);
 	}
 }
