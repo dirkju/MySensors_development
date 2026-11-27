@@ -259,7 +259,7 @@ int8_t hwSleep(uint32_t ms);
  * @param interrupt GPIO pin number
  * @param mode Interrupt mode (LOW, HIGH, CHANGE, FALLING, RISING)
  * @param ms Sleep duration in milliseconds (0 = no time limit)
- * @return Interrupt number, MY_WAKE_UP_BY_TIMER or MY_SLEEP_NOT_POSSIBLE (no such pin)
+ * @return Interrupt number, MY_WAKE_UP_BY_TIMER or MY_SLEEP_NOT_POSSIBLE (no such pin or mode)
  */
 int8_t hwSleep(const uint8_t interrupt, const uint8_t mode, uint32_t ms);
 
@@ -270,7 +270,7 @@ int8_t hwSleep(const uint8_t interrupt, const uint8_t mode, uint32_t ms);
  * @param interrupt2 Second GPIO pin number
  * @param mode2 Second interrupt mode
  * @param ms Sleep duration in milliseconds (0 = no time limit)
- * @return Interrupt number, MY_WAKE_UP_BY_TIMER or MY_SLEEP_NOT_POSSIBLE (no such pin)
+ * @return Interrupt number, MY_WAKE_UP_BY_TIMER or MY_SLEEP_NOT_POSSIBLE (no such pin or mode)
  */
 int8_t hwSleep(const uint8_t interrupt1, const uint8_t mode1,
                const uint8_t interrupt2, const uint8_t mode2, uint32_t ms);

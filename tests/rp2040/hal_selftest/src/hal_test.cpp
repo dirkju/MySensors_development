@@ -358,6 +358,30 @@ static void testSleepLevelAlreadyThere(void)
 	check(second == PIN_WAKE_B, "sleep_wakes_on_a_level_on_the_second_pin", "result %d", second);
 }
 
+static void testSleepUnknownMode(void)
+{
+	// No handler would be attached, so without a time limit such a sleep could never end
+	pinMode(PIN_WAKE_A, INPUT_PULLUP);
+	pinMode(PIN_WAKE_B, INPUT_PULLUP);
+	delay(5);
+	const int8_t single = hwSleep(PIN_WAKE_A, (uint8_t)255, (uint32_t)200);
+	const int8_t second = hwSleep(PIN_WAKE_A, FALLING, PIN_WAKE_B, (uint8_t)5, (uint32_t)200);
+	check(single == MY_SLEEP_NOT_POSSIBLE && second == MY_SLEEP_NOT_POSSIBLE, "sleep_rejects_unknown_mode",
+	      "results %d and %d", single, second);
+}
+
+static void testSleepRemainingAfterRejection(void)
+{
+	pinMode(PIN_WAKE_A, INPUT_PULLUP);
+	delay(5);
+	trigger(PIN_WAKE_A, false, 100);
+	(void)hwSleep(PIN_WAKE_A, FALLING, (uint32_t)4000);
+	const uint32_t before = hwGetSleepRemaining();
+	(void)hwSleep((uint8_t)200, FALLING, (uint32_t)1000);
+	const uint32_t after = hwGetSleepRemaining();
+	check(before > 0 && after == 0, "sleep_remaining_cleared_after_rejection", "%lu ms, then %lu ms", before, after);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Runner
 // ---------------------------------------------------------------------------------------------------------------------
@@ -383,6 +407,8 @@ static const Test tests[] = {
 	{ "sleep_timeout_with_pin", testSleepTimeoutWithPin },
 	{ "sleep_invalid_pin", testSleepInvalidPin },
 	{ "sleep_level_already_there", testSleepLevelAlreadyThere },
+	{ "sleep_unknown_mode", testSleepUnknownMode },
+	{ "sleep_remaining_after_rejection", testSleepRemainingAfterRejection },
 };
 static const uint32_t testCount = sizeof(tests) / sizeof(tests[0]);
 
@@ -399,6 +425,8 @@ static void runFrom(const uint32_t first)
 
 void setup()
 {
+	Serial1.setTX(0);
+	Serial1.setRX(1);
 	Serial1.begin(115200);
 	(void)hwInit();
 	const uint32_t marker = watchdog_hw->scratch[0];

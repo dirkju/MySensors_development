@@ -337,6 +337,19 @@ static int8_t hwSleepInternal(const uint8_t interrupt1, const uint8_t mode1,
 	return static_cast<int8_t>(_wokeUpByInterrupt);
 }
 
+// Whether this pin can end a sleep in this mode. The core ignores unknown modes, and a sleep without time limit would
+// then never end. NUM_DIGITAL_PINS is no limit for the pin: some boards count only the pins on their headers.
+static bool canWakeUp(const uint8_t pin, const uint8_t mode)
+{
+	return pin < __GPIOCNT && mode <= static_cast<uint8_t>(RISING);
+}
+
+static int8_t rejectSleep(void)
+{
+	sleepRemainingMs = 0ul;
+	return MY_SLEEP_NOT_POSSIBLE;
+}
+
 int8_t hwSleep(uint32_t ms)
 {
 	return hwSleepInternal(INVALID_INTERRUPT_NUM, 0, INVALID_INTERRUPT_NUM, 0, ms);
@@ -344,8 +357,8 @@ int8_t hwSleep(uint32_t ms)
 
 int8_t hwSleep(const uint8_t interrupt, const uint8_t mode, uint32_t ms)
 {
-	if (interrupt >= NUM_DIGITAL_PINS) {
-		return MY_SLEEP_NOT_POSSIBLE;
+	if (!canWakeUp(interrupt, mode)) {
+		return rejectSleep();
 	}
 	return hwSleepInternal(interrupt, mode, INVALID_INTERRUPT_NUM, 0, ms);
 }
@@ -353,8 +366,8 @@ int8_t hwSleep(const uint8_t interrupt, const uint8_t mode, uint32_t ms)
 int8_t hwSleep(const uint8_t interrupt1, const uint8_t mode1,
                const uint8_t interrupt2, const uint8_t mode2, uint32_t ms)
 {
-	if (interrupt1 >= NUM_DIGITAL_PINS || interrupt2 >= NUM_DIGITAL_PINS) {
-		return MY_SLEEP_NOT_POSSIBLE;
+	if (!canWakeUp(interrupt1, mode1) || !canWakeUp(interrupt2, mode2)) {
+		return rejectSleep();
 	}
 	return hwSleepInternal(interrupt1, mode1, interrupt2, mode2, ms);
 }
