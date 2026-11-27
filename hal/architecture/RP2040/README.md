@@ -105,14 +105,13 @@ lib_deps =
 - ✅ System reboot function
 - ✅ Random numbers from the Pico SDK
 - ✅ Critical sections (atomic operations)
+- ✅ Sleep with timer and pin wake-up (CPU halted only, see [Sleep](#sleep))
 
-### Not Implemented (Phase 1)
+### Not Implemented
 
-- ❌ Sleep mode support (returns `MY_SLEEP_NOT_POSSIBLE`)
+- ❌ Low-power (power-down) sleep
 - ❌ WiFi gateway (Pico W support planned for future)
 - ❌ FreeRTOS: the build stops with an error
-
-Sleep mode will be added in Phase 2 with <10µA target.
 
 ## Example Sketches
 
@@ -170,7 +169,7 @@ void loop() {
     // Send to gateway
     send(msgTemp.set(temp));
 
-    // Wait 60 seconds (no sleep in Phase 1)
+    // Wait 60 seconds (sleep(60000) works too, but saves little power)
     wait(60000);
 }
 ```
@@ -202,11 +201,21 @@ Default is hardware SPI0:
 #define MY_RP2040_SPI_DEVICE SPI  // Can use SPI1 if needed
 ```
 
+## Sleep
+
+`sleep()` halts the CPU until the time is up or a wake-up pin fires. Clocks and peripherals keep running, so expect
+only a small saving (not measured); do not plan a battery node around it.
+
+- Any GPIO can wake the node. The interrupt number is the GPIO number.
+- The sketch sets the pin mode (for example `pinMode(pin, INPUT_PULLUP)`); sleeping does not change it.
+- The watchdog stays enabled and is fed about every 100 ms while sleeping, so its timeout must be longer than that.
+- `sleep(0)` without a pin returns at once.
+
 ## Limitations
 
-### Phase 1 Limitations
+### Current Limitations
 
-1. **No sleep support**: All sleep functions return `MY_SLEEP_NOT_POSSIBLE`. Nodes operate in always-on mode consuming ~30mA.
+1. **No low-power sleep**: see [Sleep](#sleep). Plan for a permanently powered node.
 
 2. **USB serial dependency**: Stock Pico requires USB connection for serial communication. Use UART serial for standalone operation.
 
@@ -239,7 +248,7 @@ Default is hardware SPI0:
 
 - **Active (no radio)**: ~30 mA @ 133 MHz
 - **Active (with radio TX)**: ~40-50 mA
-- **Sleep (Phase 1)**: Not supported (always-on)
+- **Sleep**: CPU halted, clocks running (current not measured)
 - **Sleep (Phase 2 planned)**: <10 µA with external RTC and custom hardware
 
 ## Troubleshooting
@@ -278,13 +287,9 @@ Default is hardware SPI0:
 ### Phase 2 (Planned)
 
 - Low-power sleep modes
-  - Light sleep: ~390 µA
-  - Dormant mode: ~180 µA
-  - RTC-assisted: <10 µA (requires external RTC + custom hardware)
-- Timer-based wake (up to 49+ days with RTC)
-- GPIO interrupt wake
-- Dual interrupt wake
-- Long sleep support
+  - Light sleep with clocks gated
+  - Dormant mode
+  - RTC-assisted (requires external RTC + custom hardware)
 
 ### Future Enhancements
 

@@ -249,38 +249,117 @@ uint16_t hwFreeMem(void)
 }
 
 // ================================
-// Sleep Functions (Phase 1: Stubs)
+// Sleep Functions
 // ================================
-// Phase 1: All sleep functions return MY_SLEEP_NOT_POSSIBLE
-// Phase 2: Full implementation with <10µA target
+// The CPU halts (WFE) until the time is up or a wake-up pin fires. Clocks and peripherals keep running: this is not a
+// power-down mode.
+
+// Longest uninterrupted halt. The watchdog is fed in between, so any longer timeout survives a sleep.
+#define RP2040_SLEEP_SLICE_MS (100u)
+
+static volatile uint8_t _wokeUpByInterrupt = INVALID_INTERRUPT_NUM;
+static volatile uint8_t _wakeUp1Interrupt = INVALID_INTERRUPT_NUM;
+static volatile uint8_t _wakeUp2Interrupt = INVALID_INTERRUPT_NUM;
+static uint32_t sleepRemainingMs = 0ul;
+
+// A level interrupt fires again and again while the level holds, which would keep the sleep loop from ever running
+// again: switch the pin's interrupts off as soon as it has fired
+static void disarmWakeUp(const uint8_t pin)
+{
+	gpio_set_irq_enabled(pin, GPIO_IRQ_LEVEL_LOW | GPIO_IRQ_LEVEL_HIGH | GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE, false);
+}
+
+static void wakeUp1(void)
+{
+	disarmWakeUp(_wakeUp1Interrupt);
+	// The first pin to fire wins
+	if (_wokeUpByInterrupt == INVALID_INTERRUPT_NUM) {
+		_wokeUpByInterrupt = _wakeUp1Interrupt;
+	}
+}
+
+static void wakeUp2(void)
+{
+	disarmWakeUp(_wakeUp2Interrupt);
+	if (_wokeUpByInterrupt == INVALID_INTERRUPT_NUM) {
+		_wokeUpByInterrupt = _wakeUp2Interrupt;
+	}
+}
+
+static int8_t hwSleepInternal(const uint8_t interrupt1, const uint8_t mode1,
+                              const uint8_t interrupt2, const uint8_t mode2, const uint32_t ms)
+{
+	const bool hasInterrupt = (interrupt1 != INVALID_INTERRUPT_NUM) || (interrupt2 != INVALID_INTERRUPT_NUM);
+	const bool timed = ms > 0;
+
+	sleepRemainingMs = 0ul;
+	if (!timed && !hasInterrupt) {
+		return MY_WAKE_UP_BY_TIMER;	// nothing to wait for
+	}
+	const absolute_time_t end = make_timeout_time_ms(ms);
+
+	_wokeUpByInterrupt = INVALID_INTERRUPT_NUM;
+	_wakeUp1Interrupt = interrupt1;
+	_wakeUp2Interrupt = interrupt2;
+	if (interrupt1 != INVALID_INTERRUPT_NUM) {
+		attachInterrupt(digitalPinToInterrupt(interrupt1), wakeUp1, static_cast<PinStatus>(mode1));
+	}
+	if (interrupt2 != INVALID_INTERRUPT_NUM) {
+		attachInterrupt(digitalPinToInterrupt(interrupt2), wakeUp2, static_cast<PinStatus>(mode2));
+	}
+
+	// An interrupt between the check and the halt is not lost: it leaves the event flag set, so WFE returns at once
+	while (_wokeUpByInterrupt == INVALID_INTERRUPT_NUM && !(timed && time_reached(end))) {
+		hwWatchdogReset();
+		absolute_time_t next = make_timeout_time_ms(RP2040_SLEEP_SLICE_MS);
+		if (timed && absolute_time_diff_us(end, next) > 0) {
+			next = end;
+		}
+		// Arms a timer alarm for "next" and halts until an event or interrupt
+		(void)best_effort_wfe_or_timeout(next);
+	}
+	hwWatchdogReset();
+
+	if (interrupt1 != INVALID_INTERRUPT_NUM) {
+		detachInterrupt(digitalPinToInterrupt(interrupt1));
+	}
+	if (interrupt2 != INVALID_INTERRUPT_NUM) {
+		detachInterrupt(digitalPinToInterrupt(interrupt2));
+	}
+
+	if (_wokeUpByInterrupt == INVALID_INTERRUPT_NUM) {
+		return MY_WAKE_UP_BY_TIMER;
+	}
+	if (timed) {
+		const int64_t left = absolute_time_diff_us(get_absolute_time(), end);
+		sleepRemainingMs = left > 0 ? static_cast<uint32_t>(left / 1000) : 0ul;
+	}
+	return static_cast<int8_t>(_wokeUpByInterrupt);
+}
 
 int8_t hwSleep(uint32_t ms)
 {
-	(void)ms;  // Unused in Phase 1
-	return MY_SLEEP_NOT_POSSIBLE;
+	return hwSleepInternal(INVALID_INTERRUPT_NUM, 0, INVALID_INTERRUPT_NUM, 0, ms);
 }
 
 int8_t hwSleep(const uint8_t interrupt, const uint8_t mode, uint32_t ms)
 {
-	(void)interrupt;  // Unused in Phase 1
-	(void)mode;       // Unused in Phase 1
-	(void)ms;         // Unused in Phase 1
-	return MY_SLEEP_NOT_POSSIBLE;
+	if (interrupt >= NUM_DIGITAL_PINS) {
+		return MY_SLEEP_NOT_POSSIBLE;
+	}
+	return hwSleepInternal(interrupt, mode, INVALID_INTERRUPT_NUM, 0, ms);
 }
 
 int8_t hwSleep(const uint8_t interrupt1, const uint8_t mode1,
                const uint8_t interrupt2, const uint8_t mode2, uint32_t ms)
 {
-	(void)interrupt1;  // Unused in Phase 1
-	(void)mode1;       // Unused in Phase 1
-	(void)interrupt2;  // Unused in Phase 1
-	(void)mode2;       // Unused in Phase 1
-	(void)ms;          // Unused in Phase 1
-	return MY_SLEEP_NOT_POSSIBLE;
+	if (interrupt1 >= NUM_DIGITAL_PINS || interrupt2 >= NUM_DIGITAL_PINS) {
+		return MY_SLEEP_NOT_POSSIBLE;
+	}
+	return hwSleepInternal(interrupt1, mode1, interrupt2, mode2, ms);
 }
 
 uint32_t hwGetSleepRemaining(void)
 {
-	// Phase 1: Sleep not implemented yet, return 0
-	return 0;
+	return sleepRemainingMs;
 }

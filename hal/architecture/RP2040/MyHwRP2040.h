@@ -35,6 +35,7 @@
 #include <hardware/structs/padsbank0.h>
 #include <pico/unique_id.h>
 #include <pico/rand.h>
+#include <pico/time.h>
 #include <hardware/adc.h>
 #include <hardware/clocks.h>
 #include <pico/bootrom.h>
@@ -241,38 +242,42 @@ int8_t hwCPUTemperature(void);
  */
 uint16_t hwFreeMem(void);
 
-// Sleep functions (Phase 1: stubs, Phase 2: implementation)
+// Sleep functions
+//
+// Sleeping here means that the CPU halts until the time is up or a wake-up pin fires. Clocks and peripherals keep
+// running, so it saves little power. The watchdog is fed while sleeping.
+
 /**
- * @brief Sleep with timer wake (Phase 1: returns MY_SLEEP_NOT_POSSIBLE)
- * @param ms Sleep duration in milliseconds
- * @return Wake source or error code
+ * @brief Sleep with timer wake
+ * @param ms Sleep duration in milliseconds (0 returns at once)
+ * @return MY_WAKE_UP_BY_TIMER
  */
 int8_t hwSleep(uint32_t ms);
 
 /**
- * @brief Sleep with interrupt and timer wake (Phase 1: returns MY_SLEEP_NOT_POSSIBLE)
+ * @brief Sleep with interrupt and timer wake. The pin mode is set by the sketch.
  * @param interrupt GPIO pin number
- * @param mode Interrupt mode (CHANGE, FALLING, RISING)
- * @param ms Sleep duration in milliseconds (0 = indefinite)
- * @return Wake source (interrupt number or MY_WAKE_UP_BY_TIMER)
+ * @param mode Interrupt mode (LOW, HIGH, CHANGE, FALLING, RISING)
+ * @param ms Sleep duration in milliseconds (0 = no time limit)
+ * @return Interrupt number, MY_WAKE_UP_BY_TIMER or MY_SLEEP_NOT_POSSIBLE (no such pin)
  */
 int8_t hwSleep(const uint8_t interrupt, const uint8_t mode, uint32_t ms);
 
 /**
- * @brief Sleep with two interrupts and timer wake (Phase 1: returns MY_SLEEP_NOT_POSSIBLE)
+ * @brief Sleep with two interrupts and timer wake. The pin modes are set by the sketch.
  * @param interrupt1 First GPIO pin number
  * @param mode1 First interrupt mode
  * @param interrupt2 Second GPIO pin number
  * @param mode2 Second interrupt mode
- * @param ms Sleep duration in milliseconds (0 = indefinite)
- * @return Wake source (interrupt number or MY_WAKE_UP_BY_TIMER)
+ * @param ms Sleep duration in milliseconds (0 = no time limit)
+ * @return Interrupt number, MY_WAKE_UP_BY_TIMER or MY_SLEEP_NOT_POSSIBLE (no such pin)
  */
 int8_t hwSleep(const uint8_t interrupt1, const uint8_t mode1,
                const uint8_t interrupt2, const uint8_t mode2, uint32_t ms);
 
 /**
- * @brief Get remaining sleep time (Phase 1: stub returns 0)
- * @return Remaining sleep time in milliseconds
+ * @brief Get remaining sleep time
+ * @return Time left in ms when a pin ended the last sleep early, otherwise 0
  */
 uint32_t hwGetSleepRemaining(void);
 
